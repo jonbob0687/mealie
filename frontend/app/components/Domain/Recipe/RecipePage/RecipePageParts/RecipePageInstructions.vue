@@ -132,25 +132,28 @@
       </template>
     </BaseDialog>
 
-    <div class="d-flex justify-space-between justify-start">
+    <div class="d-flex align-center flex-wrap ga-2">
       <h2
         v-if="!isCookMode"
-        class="mt-1 text-h5 font-weight-medium opacity-80"
+        class="mt-1 me-auto text-h5 font-weight-medium opacity-80"
       >
         {{ $t("recipe.instructions") }}
       </h2>
-      <BaseButton
-        v-if="!isEditForm && !isCookMode"
-        minor
-        cancel
-        color="primary"
-        @click="toggleCookMode()"
-      >
-        <template #icon>
-          {{ $globals.icons.primary }}
-        </template>
-        {{ $t("recipe.cook-mode") }}
-      </BaseButton>
+      <div class="d-flex flex-wrap justify-end ga-2 ms-auto">
+        <slot name="header-actions" />
+        <BaseButton
+          v-if="!isEditForm && !isCookMode"
+          minor
+          cancel
+          color="primary"
+          @click="toggleCookMode()"
+        >
+          <template #icon>
+            {{ $globals.icons.primary }}
+          </template>
+          {{ $t("recipe.cook-mode") }}
+        </BaseButton>
+      </div>
     </div>
     <v-bottom-sheet
       v-model="linkedNotesSheetOpen"
@@ -528,6 +531,7 @@ import { uuid4 } from "~/composables/use-utils";
 import { useUserApi, useStaticRoutes } from "~/composables/api";
 import { usePageState } from "~/composables/recipe-page/shared-state";
 import { useExtractIngredientReferences } from "~/composables/recipe-page/use-extract-ingredient-references";
+import { useCompletedSteps } from "~/composables/recipe-page/use-completed-steps";
 import DropZone from "~/components/global/DropZone.vue";
 import { alert } from "~/composables/use-toast";
 import RecipeIngredients from "~/components/Domain/Recipe/RecipeIngredients.vue";
@@ -551,6 +555,10 @@ const props = defineProps({
     type: String,
     default: undefined,
   },
+  stepStorageKey: {
+    type: String,
+    default: undefined,
+  },
 });
 
 const emit = defineEmits(["click-instruction-field", "update:assets"]);
@@ -560,7 +568,11 @@ const { isCookMode, toggleCookMode, isEditForm } = usePageState(props.recipe.slu
 const { extractIngredientReferences } = useExtractIngredientReferences();
 
 const dialog = ref(false);
-const disabledSteps = ref<number[]>([]);
+const {
+  isCompleted: isStepCompleted,
+  toggle: toggleStepCompleted,
+  toggleGroup: toggleStepsCompleted,
+} = useCompletedSteps(instructionList, props.stepStorageKey);
 const unusedIngredients = ref<RecipeIngredient[]>([]);
 const usedIngredients = ref<RecipeIngredient[]>([]);
 
@@ -577,8 +589,6 @@ function hasSectionTitle(title: string | undefined) {
 }
 
 watch(instructionList, (v) => {
-  disabledSteps.value = [];
-
   v.forEach((element: RecipeStep) => {
     // Only derive visibility for steps we have not seen yet. This watcher is deep, so it also
     // fires while the user is typing a section title, and re-deriving would close the editor
@@ -613,19 +623,11 @@ function toggleDisabled(stepIndex: number) {
   if (isEditForm.value) {
     return;
   }
-  if (disabledSteps.value.includes(stepIndex)) {
-    const index = disabledSteps.value.indexOf(stepIndex);
-    if (index !== -1) {
-      disabledSteps.value.splice(index, 1);
-    }
-  }
-  else {
-    disabledSteps.value.push(stepIndex);
-  }
+  toggleStepCompleted(stepIndex);
 }
 
 function isChecked(stepIndex: number) {
-  if (disabledSteps.value.includes(stepIndex) && !isEditForm.value) {
+  if (isStepCompleted(stepIndex) && !isEditForm.value) {
     return "disabled-card";
   }
 }
@@ -926,6 +928,10 @@ function togglePreviewState(index: number) {
 }
 
 function toggleCollapseSection(index: number) {
+  if (isEditForm.value) {
+    return;
+  }
+
   const sectionSteps: number[] = [];
 
   for (let i = index; i < instructionList.value.length; i++) {
@@ -937,14 +943,7 @@ function toggleCollapseSection(index: number) {
     }
   }
 
-  const allCollapsed = sectionSteps.every(idx => disabledSteps.value.includes(idx));
-
-  if (allCollapsed) {
-    disabledSteps.value = disabledSteps.value.filter(idx => !sectionSteps.includes(idx));
-  }
-  else {
-    disabledSteps.value = [...disabledSteps.value, ...sectionSteps];
-  }
+  toggleStepsCompleted(sectionSteps);
 }
 
 const drag = ref(false);

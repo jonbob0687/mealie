@@ -98,7 +98,12 @@
                   :recipe="displayedRecipe"
                   :scale="scale"
                   :ingredient-storage-key="ingredientStorageKey"
-                />
+                  :step-storage-key="stepStorageKey"
+                >
+                  <template #header-actions>
+                    <RecipePageClearProgress v-if="hasProgress && !isEditMode" @clear-progress="clearProgress" />
+                  </template>
+                </RecipePageInstructions>
               </v-form>
               <div v-if="isEditForm" class="d-flex">
                 <RecipeDialogBulkAdd class="ml-auto my-2 mr-1" @bulk-data="addStep" />
@@ -149,7 +154,7 @@
     >
       <!-- the calc is to account for the toolbar a more dynamic solution could be needed  -->
       <v-row style="height: 100%" no-gutters class="overflow-hidden">
-        <v-col cols="12" sm="5" class="overflow-y-auto pl-4 pr-3 py-2" style="height: 100%">
+        <v-col ref="cookIngredientsColumn" cols="12" sm="5" class="overflow-y-auto pl-4 pr-3 py-2" style="height: 100%">
           <div class="d-flex align-center">
             <RecipePageScale v-model="scale" :recipe="recipe" />
           </div>
@@ -163,15 +168,19 @@
           <v-divider />
         </v-col>
         <v-col
+          ref="cookInstructionsColumn"
           class="overflow-y-auto"
           :class="$vuetify.display.smAndDown ? 'py-2': 'py-6'"
           style="height: 100%"
           cols="12"
           sm="7"
         >
-          <h2 class="text-h5 px-4 font-weight-medium opacity-80">
-            {{ $t('recipe.instructions') }}
-          </h2>
+          <div class="d-flex align-center flex-wrap ga-2 px-4">
+            <h2 class="text-h5 font-weight-medium opacity-80">
+              {{ $t('recipe.instructions') }}
+            </h2>
+            <RecipePageClearProgress v-if="hasProgress && !isEditMode" @clear-progress="clearProgress" />
+          </div>
           <RecipePageInstructions
             v-model="recipe.recipeInstructions"
             v-model:assets="recipe.assets"
@@ -179,6 +188,7 @@
             :recipe="displayedRecipe"
             :scale="scale"
             :ingredient-storage-key="ingredientStorageKey"
+            :step-storage-key="stepStorageKey"
           />
         </v-col>
       </v-row>
@@ -194,7 +204,12 @@
         :recipe="displayedRecipe"
         :scale="scale"
         :ingredient-storage-key="ingredientStorageKey"
-      />
+        :step-storage-key="stepStorageKey"
+      >
+        <template #header-actions>
+          <RecipePageClearProgress v-if="hasProgress && !isEditMode" @clear-progress="clearProgress" />
+        </template>
+      </RecipePageInstructions>
 
       <div v-if="notLinkedIngredients.length > 0" class="px-2 px-md-4 pb-4">
         <v-divider />
@@ -236,6 +251,7 @@ import RecipePageInstructions from "./RecipePageParts/RecipePageInstructions.vue
 import RecipePageOrganizers from "./RecipePageParts/RecipePageOrganizers.vue";
 import RecipePageParseDialog from "./RecipePageParts/RecipeParseDialog/RecipePageParseDialog.vue";
 import RecipePageScale from "./RecipePageParts/RecipePageScale.vue";
+import RecipePageClearProgress from "./RecipePageParts/RecipePageClearProgress.vue";
 import RecipePageInfoEditor from "./RecipePageParts/RecipePageInfoEditor.vue";
 import RecipePageComments from "./RecipePageParts/RecipePageComments.vue";
 import RecipePrintContainer from "~/components/Domain/Recipe/RecipePrintContainer.vue";
@@ -245,6 +261,10 @@ import {
   usePageState,
 } from "~/composables/recipe-page/shared-state";
 import { useCookModeQuery, type BooleanString } from "~/composables/recipe-page/use-cook-mode-query";
+import { useRecipeScrollRestore } from "~/composables/recipe-page/use-recipe-scroll-restore";
+import { recipeProgressKeys, useRecipeProgress } from "~/composables/recipe-page/use-recipe-progress";
+import { useRecipeScaleQuery } from "~/composables/recipe-page/use-recipe-scale-query";
+import { alert } from "~/composables/use-toast";
 import type { NoUndefinedField } from "~/lib/api/types/non-generated";
 import type { RecipeOut, CategoryOut, RecipeIngredient, RecipeStep, TagOut, ToolOut } from "~/lib/api/types/recipe";
 import { useRouteQuery } from "~/composables/use-router";
@@ -260,6 +280,7 @@ import { useHouseholdSelf } from "~/composables/use-households";
 const recipe = defineModel<RecipeOut>({ required: true });
 
 const display = useDisplay();
+const i18n = useI18n();
 const auth = useMealieAuth();
 const route = useRoute();
 const { isOwnGroup } = useLoggedInState();
@@ -273,14 +294,25 @@ const disableComments = computed(() =>
 );
 
 const groupSlug = computed(() => (route.params.groupSlug as string) || auth.user?.value?.groupSlug || "");
-const ingredientStorageKey = computed(() => `recipe-ingredients:${recipe.value.id || recipe.value.slug}:checked`);
+const recipeStorageId = recipe.value.id || recipe.value.slug;
+const progressKeys = recipeProgressKeys(recipeStorageId);
+const ingredientStorageKey = computed(() => progressKeys.ingredients);
+const stepStorageKey = computed(() => progressKeys.steps);
 
 const router = useRouter();
 const api = useUserApi();
 const { pageMode, setMode, isEditForm, isEditJSON, isCookMode, isEditMode, isParsing, toggleCookMode, toggleIsParsing }
   = usePageState(recipe.value.slug);
 const { deactivateNavigationWarning } = useNavigationWarning();
-const scale = ref(1);
+const { scale } = useRecipeScaleQuery();
+const { hasProgress, clearProgress: clearSavedProgress } = useRecipeProgress(recipeStorageId);
+
+function clearProgress() {
+  const undo = clearSavedProgress();
+  alert.info(i18n.t("recipe.progress-cleared"), null, {
+    action: { onClick: undo, message: i18n.t("general.undo") },
+  });
+}
 
 const { unitSystem } = useUnitSystem();
 const { convertIngredient } = useUnitConversion();
@@ -334,6 +366,20 @@ onMounted(async () => {
 });
 
 onUnmounted(() => toolbarObserver?.disconnect());
+
+/** =============================================================
+ * Scroll position, kept for when the browser loads the page again
+ */
+const cookIngredientsColumn = ref<ComponentPublicInstance | null>(null);
+const cookInstructionsColumn = ref<ComponentPublicInstance | null>(null);
+
+const { restoreIfReturning } = useRecipeScrollRestore({
+  storageKey: () => `${progressKeys.scrollPrefix}${isCookMode.value ? "cook" : "view"}`,
+  containers: () => [
+    cookIngredientsColumn.value?.$el as HTMLElement | undefined,
+    cookInstructionsColumn.value?.$el as HTMLElement | undefined,
+  ],
+});
 
 /** =============================================================
  * Recipe Snapshot on Mount
@@ -415,7 +461,6 @@ const hasLinkedIngredients = computed(() => {
 const paramsEdit = useRouteQuery<BooleanString>("edit", "");
 const paramsParse = useRouteQuery<BooleanString>("parse", "");
 const paramsCook = useRouteQuery<BooleanString>("cook", "");
-const paramsScale = useRouteQuery<string>("scale", "");
 const { hydrateCookMode } = useCookModeQuery({
   cookQuery: paramsCook,
   isEditMode,
@@ -432,13 +477,8 @@ onMounted(() => {
     toggleIsParsing(true);
   }
 
-  // e.g. set when opened from a meal plan entry, so the recipe starts at the entry's scale
-  const initialScale = parseFloat(paramsScale.value);
-  if (initialScale > 0 && isFinite(initialScale)) {
-    scale.value = initialScale;
-  }
-
   hydrateCookMode();
+  restoreIfReturning();
 });
 
 // When set, the isEditMode watcher skips its URL cleanup because saveRecipe
